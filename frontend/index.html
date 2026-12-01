@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Grocery Manager App</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <h1>Grocery Manager App</h1>
+      <div id="user-bar" class="user-bar hidden">
+        <span>Holder: <strong id="current-holder"></strong></span>
+        <button id="logout-btn" class="btn btn-secondary">Schimbă holder</button>
+      </div>
+    </header>
+
+    <div id="notification-banner" class="banner hidden"></div>
+
+    <!-- Ecran Login -->
+    <section id="login-section" class="card">
+      <h2>Autentificare Holder</h2>
+      <p class="hint">Introdu un username pentru a accesa produsele și lista ta de cumpărături.</p>
+      <form id="login-form" class="inline-form">
+        <input
+          type="text"
+          id="username-input"
+          placeholder="Ex: ana"
+          required
+        />
+        <button type="submit" class="btn btn-primary">Intră în aplicație</button>
+      </form>
+    </section>
+
+    <!-- Aplicația principală -->
+    <main id="app-section" class="hidden">
+      <div class="actions-row">
+        <button id="show-consulting-btn" class="btn btn-primary">Consulting Interface</button>
+        <button id="show-shopping-btn" class="btn btn-accent">
+          Shopping List (<span id="shopping-count">0</span>)
+        </button>
+        <button id="check-notifications-btn" class="btn btn-secondary">
+          Verifică notificări expirare
+        </button>
+      </div>
+
+      <!-- Consulting Interface -->
+      <section id="consulting-section">
+        <div class="card">
+          <h2>Adaugă un produs nou</h2>
+          <form id="add-grocery-form" class="add-form">
+            <div class="form-group">
+              <label for="grocery-name">Nume produs</label>
+              <input type="text" id="grocery-name" placeholder="Ex: Ouă" required />
+            </div>
+            <div class="form-group">
+              <label for="grocery-qty">Cantitate</label>
+              <input type="number" id="grocery-qty" min="1" value="1" required />
+            </div>
+            <div class="form-group">
+              <label for="grocery-exp">Data expirării</label>
+              <input type="date" id="grocery-exp" required />
+            </div>
+            <div class="form-group form-submit">
+              <button type="submit" class="btn btn-accent">+ Adaugă produs</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Consulting Interface – Produsele tale</h2>
+          <div id="groceries-list" class="grid"></div>
+        </div>
+      </section>
+
+      <!-- Shopping List Interface -->
+      <section id="shopping-section" class="card hidden">
+        <h2>Shopping List – Produse sugerate pentru cumpărare</h2>
+        <p class="hint">
+          Include produsele expirate, cele care expiră în următoarele 2 zile sau cele cu cantitate disponibilă 0.
+        </p>
+        <div id="shopping-list" class="grid"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="mock.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
