@@ -1,55 +1,105 @@
-// TEMPORAR: "baza de date" tinuta in memorie, ca sa poti lucra fara codul Persoanei 1.
-// La integrare, functiile de aici se inlocuiesc cu cele care citesc/scriu in baza de date reala.
 const { randomUUID } = require("crypto");
+const { db, dateFromToday } = require("../db/database");
 
-// Data de azi + un numar de zile, in format "AAAA-LL-ZZ"
-function dateFromToday(days) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const z = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${z}`;
-}
-
-function item(name, historicQuantity, availableQuantity, daysUntilExpiry, holderUsername) {
+function mapRow(row) {
+  if (!row) return undefined;
   return {
-    id: randomUUID(),
-    name,
-    historicQuantity,                          // cat a avut in total
-    availableQuantity,                         // cat mai are acum
-    expirationDate: dateFromToday(daysUntilExpiry),
-    holderUsername,
-    suggestionDismissed: false,                // true = scos din lista de cumparaturi
+    id: row.id,
+    name: row.name,
+    historicQuantity: Number(row.historicQuantity),
+    availableQuantity: Number(row.availableQuantity),
+    expirationDate: row.expirationDate,
+    holderUsername: row.holderUsername,
+    suggestionDismissed: Boolean(row.suggestionDismissed),
   };
 }
 
-const items = [
-  item("Lapte",  2, 1,  1, "ana"),    // expira maine
-  item("Oua",   10, 6, 10, "ana"),    // ok
-  item("Iaurt",  4, 2, -2, "ana"),    // expirat
-  item("Paine",  1, 0,  2, "ana"),    // cantitate 0
-  item("Branza", 1, 1, 20, "ana"),    // ok
-  item("Rosii",  5, 3,  0, "maria"),  // expira azi
-  item("Unt",    2, 0, 30, "maria"),  // cantitate 0
-];
-
 function findAll() {
-  return items;
+  const rows = db.prepare("SELECT * FROM groceries").all();
+  return rows.map(mapRow);
 }
 
 function findByHolder(holder) {
-  return items.filter((i) => i.holderUsername.toLowerCase() === holder.toLowerCase());
+  if (!holder) return [];
+  const rows = db
+    .prepare("SELECT * FROM groceries WHERE LOWER(holderUsername) = LOWER(?)")
+    .all(String(holder));
+  return rows.map(mapRow);
 }
 
 function findById(id) {
-  return items.find((i) => i.id === id);
+  const row = db.prepare("SELECT * FROM groceries WHERE id = ?").get(id);
+  return mapRow(row);
 }
 
 function save(newItem) {
-  newItem.id = randomUUID();
-  items.push(newItem);
-  return newItem;
+  const id = newItem.id || randomUUID();
+  const itemToSave = {
+    id,
+    name: newItem.name,
+    historicQuantity: Number(newItem.historicQuantity) || 0,
+    availableQuantity: Number(newItem.availableQuantity) || 0,
+    expirationDate: newItem.expirationDate,
+    holderUsername: newItem.holderUsername,
+    suggestionDismissed: Boolean(newItem.suggestionDismissed),
+  };
+
+  db.prepare(`
+    INSERT INTO groceries (
+      id, name, historicQuantity, availableQuantity,
+      expirationDate, holderUsername, suggestionDismissed
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    itemToSave.id,
+    itemToSave.name,
+    itemToSave.historicQuantity,
+    itemToSave.availableQuantity,
+    itemToSave.expirationDate,
+    itemToSave.holderUsername,
+    itemToSave.suggestionDismissed ? 1 : 0
+  );
+
+  return findById(id);
 }
 
-module.exports = { findAll, findByHolder, findById, save, dateFromToday };
+function update(item) {
+  const updated = {
+    id: item.id,
+    name: item.name,
+    historicQuantity: Number(item.historicQuantity) || 0,
+    availableQuantity: Number(item.availableQuantity) || 0,
+    expirationDate: item.expirationDate,
+    holderUsername: item.holderUsername,
+    suggestionDismissed: Boolean(item.suggestionDismissed),
+  };
+
+  db.prepare(`
+    UPDATE groceries
+    SET name = ?,
+        historicQuantity = ?,
+        availableQuantity = ?,
+        expirationDate = ?,
+        holderUsername = ?,
+        suggestionDismissed = ?
+    WHERE id = ?
+  `).run(
+    updated.name,
+    updated.historicQuantity,
+    updated.availableQuantity,
+    updated.expirationDate,
+    updated.holderUsername,
+    updated.suggestionDismissed ? 1 : 0,
+    updated.id
+  );
+
+  return findById(updated.id);
+}
+
+module.exports = {
+  findAll,
+  findByHolder,
+  findById,
+  save,
+  update,
+  dateFromToday,
+};

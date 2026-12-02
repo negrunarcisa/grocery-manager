@@ -60,6 +60,7 @@ function markAsUsed(id) {
   if (item.availableQuantity > 0) item.availableQuantity -= 1;
   // daca s-a terminat, il readucem in lista de cumparaturi
   if (item.availableQuantity === 0) item.suggestionDismissed = false;
+  store.update(item);
   return item;
 }
 
@@ -77,6 +78,8 @@ function dismissSuggestion(id) {
   const item = store.findById(id);
   if (!item) throw { status: 404, message: "Produsul nu exista: " + id };
   item.suggestionDismissed = true;
+  store.update(item);
+  return item;
 }
 
 // ---------- pentru notificari ----------
