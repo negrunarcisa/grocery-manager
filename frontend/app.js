@@ -1,8 +1,10 @@
-const USE_MOCK = true;
+const USE_MOCK = false;
 const API_BASE_URL = "http://localhost:8080/api";
 
 let currentHolder = localStorage.getItem("grocery_holder") || "";
-let groceries = JSON.parse(JSON.stringify(INITIAL_MOCK_GROCERIES));
+let groceries = USE_MOCK ? JSON.parse(JSON.stringify(INITIAL_MOCK_GROCERIES)) : [];
+let shoppingSuggestions = [];
+let notificationEventSource = null;
 
 const loginSection = document.getElementById("login-section");
 const appSection = document.getElementById("app-section");
@@ -38,22 +40,31 @@ function generateUUID() {
 }
 
 function daysUntilExpiration(expirationDateStr) {
+  if (!expirationDateStr) return 999;
+  const datePart = String(expirationDateStr).slice(0, 10);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
-  const exp = new Date(expirationDateStr + "T00:00:00");
+  const exp = new Date(datePart + "T00:00:00");
   const diffMs = exp - today;
   return Math.round(diffMs / (1000 * 60 * 60 * 24));
 }
 
 function getHolderGroceries() {
-  const holderMatches = groceries.filter(
-    (item) => item.holderUsername.toLowerCase() === currentHolder.toLowerCase()
-  );
-  return holderMatches.length > 0 ? holderMatches : groceries;
+  if (USE_MOCK) {
+    const holderMatches = groceries.filter(
+      (item) => (item.holderUsername || "").toLowerCase() === currentHolder.toLowerCase()
+    );
+    return holderMatches.length > 0 ? holderMatches : groceries;
+  }
+  return groceries;
 }
 
 function getShoppingSuggestions() {
+  if (!USE_MOCK) {
+    return shoppingSuggestions;
+  }
+
   return getHolderGroceries().filter((item) => {
     if (item.suggestionDismissed) return false;
     const daysLeft = daysUntilExpiration(item.expirationDate);
@@ -61,40 +72,106 @@ function getShoppingSuggestions() {
   });
 }
 
-function checkExpirationNotifications(triggerBrowserPush = false) {
-  const alerts = getHolderGroceries().filter((item) => {
-    const daysLeft = daysUntilExpiration(item.expirationDate);
-    return daysLeft <= 2;
-  });
-
-  if (alerts.length === 0) {
+function showNotificationBanner(text, triggerBrowserPush = false) {
+  if (!text) {
     notificationBannerEl.classList.add("hidden");
     notificationBannerEl.textContent = "";
     return;
   }
 
-  const messages = alerts.map((item) => {
-    const daysLeft = daysUntilExpiration(item.expirationDate);
-    if (daysLeft < 0) return `${item.name} (expirat)`;
-    if (daysLeft === 0) return `${item.name} (expiră azi)`;
-    return `${item.name} (expiră în ${daysLeft} zile)`;
-  });
-
-  const bannerText = `Atenție la expirare: ${messages.join(", ")}.`;
-  notificationBannerEl.textContent = bannerText;
+  notificationBannerEl.textContent = text;
   notificationBannerEl.classList.remove("hidden");
 
   if (triggerBrowserPush && "Notification" in window) {
     if (Notification.permission === "granted") {
-      new Notification("Grocery Manager – Alertă expirare", { body: bannerText });
+      new Notification("Grocery Manager – Alertă expirare", { body: text });
     } else if (Notification.permission !== "denied") {
       Notification.requestPermission().then((permission) => {
         if (permission === "granted") {
-          new Notification("Grocery Manager – Alertă expirare", { body: bannerText });
+          new Notification("Grocery Manager – Alertă expirare", { body: text });
         }
       });
     }
   }
+}
+
+function checkExpirationNotifications(triggerBrowserPush = false) {
+  if (USE_MOCK) {
+    const alerts = getHolderGroceries().filter((item) => daysUntilExpiration(item.expirationDate) <= 2);
+    if (alerts.length === 0) {
+      showNotificationBanner("", false);
+      return;
+    }
+
+    const messages = alerts.map((item) => {
+      const daysLeft = daysUntilExpiration(item.expirationDate);
+      if (daysLeft < 0) return `${item.name} (expirat)`;
+      if (daysLeft === 0) return `${item.name} (expiră azi)`;
+      return `${item.name} (expiră în ${daysLeft} zile)`;
+    });
+
+    showNotificationBanner(`Atenție la expirare: ${messages.join(", ")}.`, triggerBrowserPush);
+    return;
+  }
+
+  fetch(`${API_BASE_URL}/notifications?holder=${encodeURIComponent(currentHolder)}`)
+    .then((res) => res.json())
+    .then((items) => {
+      if (!Array.isArray(items) || items.length === 0) {
+        showNotificationBanner("", false);
+        return;
+      }
+
+      const text = items
+        .map((n) => n.message || n.title || n.name || JSON.stringify(n))
+        .join(" • ");
+      showNotificationBanner(text, triggerBrowserPush);
+    })
+    .catch((err) => console.error("Eroare la citirea notificărilor:", err));
+}
+
+function triggerBackendNotificationTest(triggerBrowserPush = true) {
+  if (USE_MOCK) {
+    checkExpirationNotifications(triggerBrowserPush);
+    return;
+  }
+
+  fetch(`${API_BASE_URL}/notifications/test?holder=${encodeURIComponent(currentHolder)}`, {
+    method: "POST"
+  })
+    .then((res) => res.json())
+    .then((result) => {
+      const msg = result?.message || result?.title || JSON.stringify(result);
+      showNotificationBanner(msg, triggerBrowserPush);
+    })
+    .catch((err) => console.error("Eroare la testarea notificărilor:", err));
+}
+
+function connectNotificationStream() {
+  if (notificationEventSource) {
+    notificationEventSource.close();
+    notificationEventSource = null;
+  }
+
+  if (USE_MOCK || !currentHolder || typeof EventSource === "undefined") return;
+
+  const url = `${API_BASE_URL}/notifications/stream?holder=${encodeURIComponent(currentHolder)}`;
+  notificationEventSource = new EventSource(url);
+
+  notificationEventSource.onmessage = (event) => {
+    if (!event.data) return;
+    try {
+      const parsed = JSON.parse(event.data);
+      const text = parsed.message || parsed.title || event.data;
+      showNotificationBanner(text, true);
+    } catch {
+      showNotificationBanner(event.data, true);
+    }
+  };
+
+  notificationEventSource.onerror = () => {
+    // Reconnectarea este gestionată automat de EventSource când serverul este activ
+  };
 }
 
 function renderGroceries() {
@@ -122,7 +199,7 @@ function renderGroceries() {
       <div>
         <div class="item-title">${item.name}</div>
         <div class="item-meta">
-          Disponibil: <strong>${item.availableQuantity}</strong> | Istoric: ${item.historicQuantity}<br />
+          Disponibil: <strong>${item.availableQuantity}</strong> | Istoric: ${item.historicQuantity ?? "-"}<br />
           Expiră la: <strong>${item.expirationDate}</strong>
         </div>
         ${badgeHtml}
@@ -158,6 +235,7 @@ function renderShoppingList() {
     if (item.availableQuantity === 0) reasons.push("cantitate 0");
     if (daysLeft < 0) reasons.push("expirat");
     else if (daysLeft <= 2) reasons.push(`expiră în ${daysLeft} zile`);
+    const reasonText = item.reason || (reasons.length > 0 ? reasons.join(", ") : "recomandat");
 
     const card = document.createElement("div");
     card.className = "item-card";
@@ -165,8 +243,8 @@ function renderShoppingList() {
       <div>
         <div class="item-title">${item.name}</div>
         <div class="item-meta">
-          Motiv: <strong>${reasons.join(", ")}</strong><br />
-          Disponibil: ${item.availableQuantity} | Istoric: ${item.historicQuantity}
+          Motiv: <strong>${reasonText}</strong><br />
+          Disponibil: ${item.availableQuantity ?? 0} | Istoric: ${item.historicQuantity ?? "-"}
         </div>
       </div>
       <button class="btn btn-danger" data-id="${item.id}">Remove</button>
@@ -186,17 +264,16 @@ function handleAddGrocery(e) {
 
   if (!name || isNaN(qty) || qty < 1 || !expirationDate) return;
 
-  const newItem = {
-    id: generateUUID(),
-    name,
-    historicQuantity: qty,
-    availableQuantity: qty,
-    expirationDate,
-    holderUsername: currentHolder,
-    suggestionDismissed: false
-  };
-
   if (USE_MOCK) {
+    const newItem = {
+      id: generateUUID(),
+      name,
+      historicQuantity: qty,
+      availableQuantity: qty,
+      expirationDate,
+      holderUsername: currentHolder,
+      suggestionDismissed: false
+    };
     groceries.unshift(newItem);
     addGroceryForm.reset();
     groceryQtyInput.value = 1;
@@ -206,15 +283,28 @@ function handleAddGrocery(e) {
     return;
   }
 
+  const payload = {
+    name,
+    availableQuantity: qty,
+    expirationDate,
+    holderUsername: currentHolder
+  };
+
   fetch(`${API_BASE_URL}/groceries`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(newItem)
-  }).then(() => {
-    addGroceryForm.reset();
-    groceryQtyInput.value = 1;
-    loadFromBackend();
-  });
+    body: JSON.stringify(payload)
+  })
+    .then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    })
+    .then(() => {
+      addGroceryForm.reset();
+      groceryQtyInput.value = 1;
+      loadFromBackend();
+    })
+    .catch((err) => console.error("Eroare la adăugarea produsului:", err));
 }
 
 function handleMarkAsUsed(id) {
@@ -228,8 +318,13 @@ function handleMarkAsUsed(id) {
     return;
   }
 
-  fetch(`${API_BASE_URL}/groceries/${id}/use`, { method: "PATCH" })
-    .then(() => loadFromBackend());
+  fetch(`${API_BASE_URL}/groceries/${encodeURIComponent(id)}/use`, { method: "PATCH" })
+    .then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    })
+    .then(() => loadFromBackend())
+    .catch((err) => console.error("Eroare la marcarea produsului ca folosit:", err));
 }
 
 function handleRemoveSuggestion(id) {
@@ -242,24 +337,51 @@ function handleRemoveSuggestion(id) {
     return;
   }
 
-  fetch(`${API_BASE_URL}/shopping-list/${id}`, { method: "DELETE" })
-    .then(() => renderShoppingList());
+  fetch(`${API_BASE_URL}/shopping-list/${encodeURIComponent(id)}`, { method: "DELETE" })
+    .then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return loadShoppingListFromBackend();
+    })
+    .catch((err) => console.error("Eroare la ștergerea sugestiei:", err));
+}
+
+function loadShoppingListFromBackend() {
+  return fetch(`${API_BASE_URL}/shopping-list?holder=${encodeURIComponent(currentHolder)}`)
+    .then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    })
+    .then((data) => {
+      shoppingSuggestions = Array.isArray(data) ? data : [];
+      renderShoppingList();
+    })
+    .catch((err) => console.error("Eroare la încărcarea shopping list:", err));
 }
 
 function loadFromBackend() {
-  fetch(`${API_BASE_URL}/groceries?holder=${encodeURIComponent(currentHolder)}`)
-    .then((res) => res.json())
-    .then((data) => {
-      groceries = data.map((item) => ({ ...item, suggestionDismissed: false }));
-      renderGroceries();
-      renderShoppingList();
-      checkExpirationNotifications(true);
+  const holderParam = encodeURIComponent(currentHolder);
+
+  fetch(`${API_BASE_URL}/groceries?holder=${holderParam}`)
+    .then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
     })
-    .catch((err) => console.error("Eroare la încărcarea datelor:", err));
+    .then((data) => {
+      groceries = Array.isArray(data) ? data : [];
+      renderGroceries();
+      checkExpirationNotifications(false);
+    })
+    .catch((err) => console.error("Eroare la încărcarea produselor:", err));
+
+  loadShoppingListFromBackend();
 }
 
 function updateViewState() {
   if (!currentHolder) {
+    if (notificationEventSource) {
+      notificationEventSource.close();
+      notificationEventSource = null;
+    }
     loginSection.classList.remove("hidden");
     appSection.classList.add("hidden");
     userBar.classList.add("hidden");
@@ -277,6 +399,7 @@ function updateViewState() {
     renderShoppingList();
     checkExpirationNotifications(false);
   } else {
+    connectNotificationStream();
     loadFromBackend();
   }
 }
@@ -288,16 +411,7 @@ loginForm.addEventListener("submit", (e) => {
 
   currentHolder = username;
   localStorage.setItem("grocery_holder", currentHolder);
-
-  if (!USE_MOCK) {
-    fetch(`${API_BASE_URL}/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username })
-    }).finally(() => updateViewState());
-  } else {
-    updateViewState();
-  }
+  updateViewState();
 });
 
 logoutBtn.addEventListener("click", () => {
@@ -318,11 +432,15 @@ showConsultingBtn.addEventListener("click", () => {
 showShoppingBtn.addEventListener("click", () => {
   shoppingSection.classList.remove("hidden");
   consultingSection.classList.add("hidden");
-  renderShoppingList();
+  if (!USE_MOCK) {
+    loadShoppingListFromBackend();
+  } else {
+    renderShoppingList();
+  }
 });
 
 checkNotificationsBtn.addEventListener("click", () => {
-  checkExpirationNotifications(true);
+  triggerBackendNotificationTest(true);
 });
 
 updateViewState();
